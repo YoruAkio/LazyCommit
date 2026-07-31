@@ -2,7 +2,7 @@
   "name": "lazycommit",
   "displayName": "LazyCommit",
   "description": "Too lazy to write commit messages? Let AI do it for you",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "YoruAkio",
   "author": {
     "name": "YoruAkio"
@@ -57,6 +57,10 @@
       {
         "command": "lazycommit.selectCommitStyle",
         "title": "LazyCommit: Select Commit Style"
+      },
+      {
+        "command": "lazycommit.showOutput",
+        "title": "LazyCommit: Show Output"
       }
     ],
     "menus": {

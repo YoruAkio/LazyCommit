@@ -8,6 +8,7 @@ import {
 } from "./aiClient"
 import { GitService } from "./gitService"
 import { SYSTEM_PROMPTS } from "./prompts"
+import { logger } from "./logger"
 
 let tokenManager: TokenManager
 let aiClient: AiClient | null = null
@@ -59,13 +60,20 @@ const SETTINGS_OVERRIDE_PREFIX = "lazycommit.override."
  */
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   extensionContext = context
+  logger.activate(context)
   tokenManager = new TokenManager(context)
+
+  logger.info("Activating LazyCommit")
 
   const token = await tokenManager.getToken()
   if (!isConfigured(token)) {
+    logger.warn("Extension is not configured yet")
     showSetupNotification()
   } else if (token) {
     aiClient = createClient(token)
+    logger.info(
+      `Ready (provider=${getProvider()} baseUrl=${getSetting("baseUrl", "")} model=${getSetting("model", "")})`
+    )
   }
 
   const generateCommand = vscode.commands.registerCommand(
@@ -117,6 +125,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   )
 
+  const showOutputCommand = vscode.commands.registerCommand(
+    "lazycommit.showOutput",
+    () => {
+      logger.show(false)
+    }
+  )
+
   context.subscriptions.push(
     generateCommand,
     configureCommand,
@@ -124,7 +139,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     selectProviderCommand,
     setBaseUrlCommand,
     selectModelCommand,
-    selectCommitStyleCommand
+    selectCommitStyleCommand,
+    showOutputCommand
   )
 }
 
@@ -139,11 +155,19 @@ function isConfigured(token?: string): boolean {
  * @note Build AI client from current settings
  */
 function createClient(token: string): AiClient {
+  const provider = getProvider()
+  const baseUrl = getSetting("baseUrl", DEFAULT_BASE_URLS.openai)
+  const model = getSetting("model", DEFAULT_MODELS.openai)
+
+  logger.debug(
+    `Creating AI client provider=${provider} baseUrl=${baseUrl} model=${model} token=${logger.maskSecret(token)}`
+  )
+
   return new AiClient({
-    provider: getProvider(),
-    baseUrl: getSetting("baseUrl", DEFAULT_BASE_URLS.openai),
+    provider,
+    baseUrl,
     apiKey: token,
-    model: getSetting("model", DEFAULT_MODELS.openai),
+    model,
   })
 }
 
@@ -153,6 +177,7 @@ function createClient(token: string): AiClient {
 async function refreshClient(): Promise<void> {
   const token = await tokenManager.getToken()
   aiClient = token ? createClient(token) : null
+  logger.info(aiClient ? "AI client refreshed" : "AI client cleared (no token)")
 }
 
 function getProvider(): ApiProvider {
@@ -183,8 +208,12 @@ async function updateSetting(key: string, value: string): Promise<void> {
   try {
     await config.update(key, value, vscode.ConfigurationTarget.Global)
     await extensionContext.globalState.update(`${SETTINGS_OVERRIDE_PREFIX}${key}`, undefined)
-  } catch {
+    logger.debug(`Setting updated in user settings: ${key}=${value}`)
+  } catch (error) {
     await extensionContext.globalState.update(`${SETTINGS_OVERRIDE_PREFIX}${key}`, value)
+    logger.warn(
+      `Could not write user settings for ${key}; saved to extension storage instead (${error instanceof Error ? error.message : String(error)})`
+    )
   }
 }
 
@@ -208,6 +237,9 @@ function showSetupNotification(): void {
  * @note Guided setup for provider, base URL, token, and model
  */
 async function configureApi(): Promise<void> {
+  logger.info("Starting API configuration wizard")
+  logger.show()
+
   const providerItem = await vscode.window.showQuickPick(
     PROVIDER_OPTIONS.map((option) => ({
       label: option.label,
@@ -227,6 +259,7 @@ async function configureApi(): Promise<void> {
 
   const provider = providerItem.value
   await updateSetting("apiProvider", provider)
+  logger.info(`Provider selected: ${provider}`)
 
   const baseUrl = await vscode.window.showInputBox({
     prompt: "Enter API base URL",
@@ -245,10 +278,13 @@ async function configureApi(): Promise<void> {
   })
 
   if (!baseUrl) {
+    logger.warn("Configuration cancelled at base URL step")
     return
   }
 
-  await updateSetting("baseUrl", baseUrl.trim().replace(/\/+$/, ""))
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "")
+  await updateSetting("baseUrl", normalizedBaseUrl)
+  logger.info(`Base URL set: ${normalizedBaseUrl}`)
 
   const token = await vscode.window.showInputBox({
     prompt: "Enter API token / key",
@@ -264,10 +300,12 @@ async function configureApi(): Promise<void> {
   })
 
   if (!token) {
+    logger.warn("Configuration cancelled at API token step")
     return
   }
 
   await tokenManager.saveToken(token.trim())
+  logger.info(`API token saved (${logger.maskSecret(token.trim())})`)
 
   const model = await vscode.window.showInputBox({
     prompt: "Enter model ID",
@@ -283,10 +321,12 @@ async function configureApi(): Promise<void> {
   })
 
   if (!model) {
+    logger.warn("Configuration cancelled at model ID step")
     return
   }
 
   await updateSetting("model", model.trim())
+  logger.info(`Model set: ${model.trim()}`)
   await refreshClient()
 
   const shouldTest = await vscode.window.showInformationMessage(
@@ -308,8 +348,9 @@ async function configureApi(): Promise<void> {
     if (ok) {
       vscode.window.showInformationMessage("Connection successful!")
     } else {
+      logger.show(false)
       vscode.window.showErrorMessage(
-        "Connection failed. Check your base URL, token, model ID, and provider mode."
+        "Connection failed. Check Output > LazyCommit for details."
       )
     }
     return
@@ -335,6 +376,7 @@ async function promptForToken(): Promise<void> {
   }
 
   await tokenManager.saveToken(token.trim())
+  logger.info(`API token updated (${logger.maskSecret(token.trim())})`)
   await refreshClient()
   vscode.window.showInformationMessage("API token saved successfully!")
 }
@@ -361,17 +403,20 @@ async function selectProvider(): Promise<void> {
   }
 
   await updateSetting("apiProvider", selected.value)
+  logger.info(`API provider changed to ${selected.value}`)
 
   const currentBaseUrl = getSetting("baseUrl", "")
   const previousDefaults = Object.values(DEFAULT_BASE_URLS)
   if (!currentBaseUrl || previousDefaults.includes(currentBaseUrl)) {
     await updateSetting("baseUrl", DEFAULT_BASE_URLS[selected.value])
+    logger.info(`Base URL reset to default for provider: ${DEFAULT_BASE_URLS[selected.value]}`)
   }
 
   const currentModel = getSetting("model", "")
   const previousModels = Object.values(DEFAULT_MODELS)
   if (!currentModel || previousModels.includes(currentModel)) {
     await updateSetting("model", DEFAULT_MODELS[selected.value])
+    logger.info(`Model reset to default for provider: ${DEFAULT_MODELS[selected.value]}`)
   }
 
   await refreshClient()
@@ -403,9 +448,11 @@ async function setBaseUrl(): Promise<void> {
     return
   }
 
-  await updateSetting("baseUrl", baseUrl.trim().replace(/\/+$/, ""))
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "")
+  await updateSetting("baseUrl", normalizedBaseUrl)
+  logger.info(`Base URL updated: ${normalizedBaseUrl}`)
   await refreshClient()
-  vscode.window.showInformationMessage(`Base URL updated to ${baseUrl.trim()}`)
+  vscode.window.showInformationMessage(`Base URL updated to ${normalizedBaseUrl}`)
 }
 
 /**
@@ -431,6 +478,7 @@ async function setModel(): Promise<void> {
   }
 
   await updateSetting("model", model.trim())
+  logger.info(`Model updated: ${model.trim()}`)
   await refreshClient()
   vscode.window.showInformationMessage(`Model set to ${model.trim()}`)
 }
@@ -457,6 +505,7 @@ async function selectCommitStyle(): Promise<void> {
   }
 
   await updateSetting("commitFormat", selected.value)
+  logger.info(`Commit style changed to ${selected.value}`)
   vscode.window.showInformationMessage(`Commit style changed to ${selected.label}`)
 }
 
@@ -464,8 +513,12 @@ async function selectCommitStyle(): Promise<void> {
  * @note Generate commit message from staged changes
  */
 async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<void> {
+  logger.info("Generate commit message requested")
+  logger.show()
+
   const token = await tokenManager.getToken()
   if (!isConfigured(token)) {
+    logger.warn("Generate aborted: extension is not configured")
     showSetupNotification()
     return
   }
@@ -476,16 +529,19 @@ async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<
 
   const targetRepository = getTargetRepository(scmProvider)
   const targetRepoPath = targetRepository?.rootUri.fsPath
+  logger.debug(`Target repository: ${targetRepoPath || "(none)"}`)
 
   const gitService = new GitService()
   const stagedDiff = await gitService.getStagedDiff(targetRepoPath)
 
   if (!stagedDiff) {
+    logger.warn("Generate aborted: no staged changes found")
     vscode.window.showWarningMessage("No staged changes found. Stage some changes first.")
     return
   }
 
   const format = getSetting("commitFormat", "default")
+  logger.info(`Using commit format "${format}" with staged diff (${stagedDiff.length} chars)`)
   const systemPrompt = SYSTEM_PROMPTS[format as keyof typeof SYSTEM_PROMPTS]
 
   await vscode.window.withProgress(
@@ -510,9 +566,16 @@ async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<
             }
           }
         }
+
+        logger.info("Commit message applied to SCM input box")
+        logger.debug(`Generated message:\n${message}`)
       } catch (error) {
+        logger.error("Failed to generate commit message", error)
+        logger.show(false)
         const errorMsg = error instanceof Error ? error.message : "Unknown error"
-        vscode.window.showErrorMessage(`Failed to generate commit message: ${errorMsg}`)
+        vscode.window.showErrorMessage(
+          `Failed to generate commit message: ${errorMsg}. See Output > LazyCommit.`
+        )
       }
     }
   )

@@ -80,6 +80,9 @@ Open command palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) and type "LazyCommit":
 | `LazyCommit: Set Base URL` | Change the API base URL |
 | `LazyCommit: Set Model ID` | Change the model ID |
 | `LazyCommit: Select Commit Style` | Switch between default, simple, and short style |
+| `LazyCommit: Show Output` | Open the LazyCommit Output channel for logs |
+
+Logs are also written to **View → Output → LazyCommit** during configuration, generation, and API errors.
 
 ## Configuration
 

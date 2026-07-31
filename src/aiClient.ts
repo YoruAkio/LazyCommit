@@ -1,3 +1,5 @@
+import { logger } from "./logger"
+
 export type ApiProvider = "openai" | "anthropic"
 
 interface ChatMessage {
@@ -47,13 +49,16 @@ export class AiClient {
    * @note Validate credentials with a lightweight request
    */
   async validateCredentials(): Promise<boolean> {
+    logger.info(
+      `Testing connection (${this.provider}) ${this.baseUrl} model=${this.model}`
+    )
+
     try {
-      await this.generateCommitMessage(
-        "Reply with exactly: ok",
-        "ping"
-      )
+      await this.generateCommitMessage("Reply with exactly: ok", "ping")
+      logger.info("Connection test succeeded")
       return true
-    } catch {
+    } catch (error) {
+      logger.error("Connection test failed", error)
       return false
     }
   }
@@ -65,6 +70,10 @@ export class AiClient {
     systemPrompt: string,
     changes: string
   ): Promise<string> {
+    logger.info(
+      `Generating commit message via ${this.provider} model=${this.model} diffChars=${changes.length}`
+    )
+
     if (this.provider === "anthropic") {
       return this.generateWithAnthropic(systemPrompt, changes)
     }
@@ -76,12 +85,16 @@ export class AiClient {
     systemPrompt: string,
     changes: string
   ): Promise<string> {
+    const url = `${this.baseUrl}/chat/completions`
     const messages: ChatMessage[] = [
       { role: "system", content: systemPrompt },
       { role: "user", content: changes },
     ]
 
-    const response = await fetch(`${this.baseUrl}/chat/completions`, {
+    logger.debug(`POST ${url}`)
+
+    const startedAt = Date.now()
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -97,8 +110,11 @@ export class AiClient {
       }),
     })
 
+    const elapsedMs = Date.now() - startedAt
+
     if (!response.ok) {
       const error = await response.text()
+      logger.error(`OpenAI-compatible API returned ${response.status} in ${elapsedMs}ms`, error)
       throw new Error(`API Error (${response.status}): ${error}`)
     }
 
@@ -106,9 +122,11 @@ export class AiClient {
     const message = data.choices[0]?.message?.content
 
     if (!message) {
+      logger.error("OpenAI-compatible API returned an empty response")
       throw new Error("No response received from the API")
     }
 
+    logger.info(`OpenAI-compatible API succeeded in ${elapsedMs}ms (${message.length} chars)`)
     return message.trim()
   }
 
@@ -116,7 +134,11 @@ export class AiClient {
     systemPrompt: string,
     changes: string
   ): Promise<string> {
-    const response = await fetch(`${this.baseUrl}/messages`, {
+    const url = `${this.baseUrl}/messages`
+    logger.debug(`POST ${url}`)
+
+    const startedAt = Date.now()
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -132,8 +154,11 @@ export class AiClient {
       }),
     })
 
+    const elapsedMs = Date.now() - startedAt
+
     if (!response.ok) {
       const error = await response.text()
+      logger.error(`Anthropic-compatible API returned ${response.status} in ${elapsedMs}ms`, error)
       throw new Error(`API Error (${response.status}): ${error}`)
     }
 
@@ -145,9 +170,11 @@ export class AiClient {
       .trim()
 
     if (!message) {
+      logger.error("Anthropic-compatible API returned an empty response")
       throw new Error("No response received from the API")
     }
 
+    logger.info(`Anthropic-compatible API succeeded in ${elapsedMs}ms (${message.length} chars)`)
     return message
   }
 }
