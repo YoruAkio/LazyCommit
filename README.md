@@ -10,10 +10,10 @@
 
 ## Features
 
-- Generate commit messages from staged changes using GitHub Models AI
+- Generate commit messages from staged changes using any OpenAI- or Anthropic-compatible API
+- Configurable base URL, API token, and model ID
 - Three commit format styles: **Default**, **Simple**, and **Short**
-- Multiple AI model selection (GPT-4o, GPT-4o Mini, GPT-4.1, etc.)
-- Secure token storage using VSCode SecretStorage
+- Secure API token storage using VS Code SecretStorage
 - One-click generation from SCM title bar
 
 ## Installation
@@ -22,11 +22,11 @@
 
 1. Go to [Releases](https://github.com/YoruAkio/LazyCommit/releases) page
 2. Download the latest `.vsix` file
-3. Open VSCode
+3. Open VS Code
 4. Open command palette (`Cmd+Shift+P` / `Ctrl+Shift+P`)
 5. Type `Extensions: Install from VSIX...`
 6. Select the downloaded `.vsix` file
-7. Reload VSCode when prompted
+7. Reload VS Code when prompted
 
 ### From Source
 
@@ -42,10 +42,24 @@ Then install the generated `.vsix` file using the steps above.
 
 ## Setup
 
-1. On first use, you'll see a notification to configure your GitHub token
-2. Click **"Get Token"** to open [GitHub PAT Fine-Grained creation page](https://github.com/settings/personal-access-tokens/new?user_models=read), or **"Input Token"** to enter existing token
-3. Create a token with `model:read` scope
-4. Paste the token when prompted
+1. On first use, you'll see a notification to configure LazyCommit
+2. Run **LazyCommit: Configure API** (or click **Configure**)
+3. Choose compatibility mode:
+   - **OpenAI Compatible** — OpenAI, OpenRouter, Groq, Azure OpenAI, Ollama, LM Studio, etc.
+   - **Anthropic Compatible** — Anthropic Claude API and compatible proxies
+4. Enter your **base URL**, **API token**, and **model ID**
+5. Optionally run the connection test when prompted
+
+### Example configurations
+
+| Provider | Mode | Base URL | Example model |
+|----------|------|----------|---------------|
+| OpenAI | OpenAI Compatible | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Anthropic | Anthropic Compatible | `https://api.anthropic.com/v1` | `claude-sonnet-4-5` |
+| OpenRouter | OpenAI Compatible | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` |
+| Ollama | OpenAI Compatible | `http://localhost:11434/v1` | `llama3.2` |
+
+> The extension appends `/chat/completions` (OpenAI mode) or `/messages` (Anthropic mode) to your base URL.
 
 ## Usage
 
@@ -60,30 +74,23 @@ Open command palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) and type "LazyCommit":
 | Command | Description |
 |---------|-------------|
 | `LazyCommit: Generate Commit Message` | Generate commit message from staged changes |
-| `LazyCommit: Input GitHub Token (PAT Fine-grained)` | Enter your GitHub token |
-| `LazyCommit: Get GitHub Token` | Open GitHub page to create a new token |
-| `LazyCommit: Select AI Model` | Choose AI model for generation |
+| `LazyCommit: Configure API` | Guided setup for provider, base URL, token, and model |
+| `LazyCommit: Input API Token` | Update the API token |
+| `LazyCommit: Select API Provider` | Switch OpenAI / Anthropic compatibility mode |
+| `LazyCommit: Set Base URL` | Change the API base URL |
+| `LazyCommit: Set Model ID` | Change the model ID |
 | `LazyCommit: Select Commit Style` | Switch between default, simple, and short style |
-
-## Github Models Rate Limit Information
-
-For more information on rate limits, see [GitHub's documentation](https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models#rate-limits).
 
 ## Configuration
 
 | Setting | Description | Default |
 |---------|-------------|---------|
+| `lazycommit.apiProvider` | `openai` or `anthropic` compatibility mode | `openai` |
+| `lazycommit.baseUrl` | API base URL | `https://api.openai.com/v1` |
+| `lazycommit.model` | Model ID for commit generation | `gpt-4o-mini` |
 | `lazycommit.commitFormat` | Commit format style (`default`, `simple`, or `short`) | `default` |
-| `lazycommit.model` | GitHub Models AI model to use | `gpt-4o-mini` |
 
-### Available Models
-
-- GPT-4o Mini (fast and efficient)
-- GPT-4o (most capable)
-- GPT-4.1 (latest version)
-- GPT-4.1 Mini (balanced)
-- GPT-4.1 Nano (lightweight)
-- o4 Mini (optimized)
+The API token is stored securely in VS Code SecretStorage and is not written to `settings.json`.
 
 ### Commit Formats
 
@@ -112,8 +119,12 @@ feat: add login; fix validation; update UI
 
 ## Requirements
 
-- VSCode 1.85.0 or higher
-- GitHub Personal Access Token (Fine-grained token) with `model:read` scope
+- VS Code 1.85.0 or higher
+- An OpenAI-compatible or Anthropic-compatible API endpoint and token
+
+## Migration note
+
+GitHub Models was retired on July 30, 2026. LazyCommit no longer uses `models.github.ai`. Reconfigure with **LazyCommit: Configure API** using your preferred provider.
 
 ## Contributing
 

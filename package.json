@@ -2,7 +2,7 @@
   "name": "lazycommit",
   "displayName": "LazyCommit",
   "description": "Too lazy to write commit messages? Let AI do it for you",
-  "version": "0.0.5",
+  "version": "0.1.0",
   "publisher": "YoruAkio",
   "author": {
     "name": "YoruAkio"
@@ -35,16 +35,24 @@
         "icon": "$(sparkle)"
       },
       {
-        "command": "lazycommit.inputToken",
-        "title": "LazyCommit: Input GitHub Token (PAT Fine-grained)"
+        "command": "lazycommit.configure",
+        "title": "LazyCommit: Configure API"
       },
       {
-        "command": "lazycommit.getToken",
-        "title": "LazyCommit: Get GitHub Token"
+        "command": "lazycommit.inputToken",
+        "title": "LazyCommit: Input API Token"
+      },
+      {
+        "command": "lazycommit.selectProvider",
+        "title": "LazyCommit: Select API Provider"
+      },
+      {
+        "command": "lazycommit.setBaseUrl",
+        "title": "LazyCommit: Set Base URL"
       },
       {
         "command": "lazycommit.selectModel",
-        "title": "LazyCommit: Select AI Model"
+        "title": "LazyCommit: Set Model ID"
       },
       {
         "command": "lazycommit.selectCommitStyle",
@@ -63,6 +71,25 @@
     "configuration": {
       "title": "LazyCommit",
       "properties": {
+        "lazycommit.apiProvider": {
+          "type": "string",
+          "enum": [
+            "openai",
+            "anthropic"
+          ],
+          "default": "openai",
+          "description": "API compatibility mode: OpenAI-compatible or Anthropic-compatible"
+        },
+        "lazycommit.baseUrl": {
+          "type": "string",
+          "default": "https://api.openai.com/v1",
+          "description": "API base URL (e.g. https://api.openai.com/v1 or https://api.anthropic.com/v1)"
+        },
+        "lazycommit.model": {
+          "type": "string",
+          "default": "gpt-4o-mini",
+          "description": "Model ID to use for commit generation"
+        },
         "lazycommit.commitFormat": {
           "type": "string",
           "enum": [
@@ -72,11 +99,6 @@
           ],
           "default": "default",
           "description": "Commit message format style"
-        },
-        "lazycommit.model": {
-          "type": "string",
-          "default": "gpt-4o-mini",
-          "description": "GitHub Models AI model to use"
         }
       }
     }

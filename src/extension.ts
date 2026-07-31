@@ -1,11 +1,17 @@
 import * as vscode from "vscode"
 import { TokenManager } from "./tokenManager"
-import { CopilotClient } from "./copilotClient"
+import {
+  AiClient,
+  ApiProvider,
+  DEFAULT_BASE_URLS,
+  DEFAULT_MODELS,
+} from "./aiClient"
 import { GitService } from "./gitService"
 import { SYSTEM_PROMPTS } from "./prompts"
 
 let tokenManager: TokenManager
-let copilotClient: CopilotClient | null = null
+let aiClient: AiClient | null = null
+let extensionContext: vscode.ExtensionContext
 
 interface GitRepository {
   rootUri: vscode.Uri
@@ -22,15 +28,6 @@ interface ScmProviderContext {
   rootUri?: vscode.Uri
 }
 
-// @note available models for selection
-const AVAILABLE_MODELS = [
-  { label: "GPT-4o Mini", value: "gpt-4o-mini", description: "Fast and efficient" },
-  { label: "GPT-4o", value: "gpt-4o", description: "Most capable" },
-  { label: "GPT-4.1", value: "gpt-4.1", description: "Latest GPT-4 version" },
-  { label: "GPT-4.1 Mini", value: "gpt-4.1-mini", description: "Balanced performance" },
-  { label: "GPT-4.1 Nano", value: "gpt-4.1-nano", description: "Lightweight and fast" }
-]
-
 // @note commit style options
 const COMMIT_STYLES = [
   { label: "Default", value: "default", description: "With scope: feat(auth): message" },
@@ -38,24 +35,39 @@ const COMMIT_STYLES = [
   { label: "Short", value: "short", description: "One line: feat: change1; change2" },
 ]
 
+const PROVIDER_OPTIONS: Array<{
+  label: string
+  value: ApiProvider
+  description: string
+}> = [
+  {
+    label: "OpenAI Compatible",
+    value: "openai",
+    description: "OpenAI, OpenRouter, Groq, Azure OpenAI, local LLMs, etc.",
+  },
+  {
+    label: "Anthropic Compatible",
+    value: "anthropic",
+    description: "Anthropic Claude API and compatible proxies",
+  },
+]
+
+const SETTINGS_OVERRIDE_PREFIX = "lazycommit.override."
+
 /**
  * @note Extension activation entry point
- * @param context - VSCode extension context
  */
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  extensionContext = context
   tokenManager = new TokenManager(context)
 
-  // @note check token on startup
   const token = await tokenManager.getToken()
-  if (!token) {
-    showTokenNotification()
-  } else {
-    const config = vscode.workspace.getConfiguration("lazycommit")
-    const model = config.get<string>("model") || "gpt-4o-mini"
-    copilotClient = new CopilotClient(token, model)
+  if (!isConfigured(token)) {
+    showSetupNotification()
+  } else if (token) {
+    aiClient = createClient(token)
   }
 
-  // @note register generate message command
   const generateCommand = vscode.commands.registerCommand(
     "lazycommit.generateMessage",
     async (scmProvider?: ScmProviderContext) => {
@@ -63,7 +75,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   )
 
-  // @note register input token command
+  const configureCommand = vscode.commands.registerCommand(
+    "lazycommit.configure",
+    async () => {
+      await configureApi()
+    }
+  )
+
   const inputTokenCommand = vscode.commands.registerCommand(
     "lazycommit.inputToken",
     async () => {
@@ -71,23 +89,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   )
 
-  // @note register get token command (opens github page)
-  const getTokenCommand = vscode.commands.registerCommand(
-    "lazycommit.getToken",
+  const selectProviderCommand = vscode.commands.registerCommand(
+    "lazycommit.selectProvider",
     async () => {
-      await openGitHubTokenPage()
+      await selectProvider()
     }
   )
 
-  // @note register select model command
+  const setBaseUrlCommand = vscode.commands.registerCommand(
+    "lazycommit.setBaseUrl",
+    async () => {
+      await setBaseUrl()
+    }
+  )
+
   const selectModelCommand = vscode.commands.registerCommand(
     "lazycommit.selectModel",
     async () => {
-      await selectModel()
+      await setModel()
     }
   )
 
-  // @note register select commit style command
   const selectCommitStyleCommand = vscode.commands.registerCommand(
     "lazycommit.selectCommitStyle",
     async () => {
@@ -97,51 +119,214 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   context.subscriptions.push(
     generateCommand,
+    configureCommand,
     inputTokenCommand,
-    getTokenCommand,
+    selectProviderCommand,
+    setBaseUrlCommand,
     selectModelCommand,
     selectCommitStyleCommand
   )
 }
 
 /**
- * @note Show notification when token is not configured
+ * @note Whether required API settings are present
  */
-function showTokenNotification(): void {
+function isConfigured(token?: string): boolean {
+  return Boolean(token && getSetting("baseUrl", "") && getSetting("model", ""))
+}
+
+/**
+ * @note Build AI client from current settings
+ */
+function createClient(token: string): AiClient {
+  return new AiClient({
+    provider: getProvider(),
+    baseUrl: getSetting("baseUrl", DEFAULT_BASE_URLS.openai),
+    apiKey: token,
+    model: getSetting("model", DEFAULT_MODELS.openai),
+  })
+}
+
+/**
+ * @note Refresh in-memory client if token exists
+ */
+async function refreshClient(): Promise<void> {
+  const token = await tokenManager.getToken()
+  aiClient = token ? createClient(token) : null
+}
+
+function getProvider(): ApiProvider {
+  const provider = getSetting("apiProvider", "openai")
+  return provider === "anthropic" ? "anthropic" : "openai"
+}
+
+/**
+ * @note Read setting with globalState fallback when user settings are unwritable
+ */
+function getSetting(key: string, defaultValue: string): string {
+  const override = extensionContext.globalState.get<string>(
+    `${SETTINGS_OVERRIDE_PREFIX}${key}`
+  )
+  if (override) {
+    return override
+  }
+
+  return vscode.workspace.getConfiguration("lazycommit").get<string>(key) || defaultValue
+}
+
+/**
+ * @note Persist setting to user config, falling back to globalState on failure
+ */
+async function updateSetting(key: string, value: string): Promise<void> {
+  const config = vscode.workspace.getConfiguration("lazycommit")
+
+  try {
+    await config.update(key, value, vscode.ConfigurationTarget.Global)
+    await extensionContext.globalState.update(`${SETTINGS_OVERRIDE_PREFIX}${key}`, undefined)
+  } catch {
+    await extensionContext.globalState.update(`${SETTINGS_OVERRIDE_PREFIX}${key}`, value)
+  }
+}
+
+/**
+ * @note Prompt user to complete first-time setup
+ */
+function showSetupNotification(): void {
   vscode.window
     .showWarningMessage(
-      "GitHub token not configured for LazyCommit",
-      "Get Token",
-      "Input Token"
+      "LazyCommit is not configured. Set your API provider, base URL, token, and model.",
+      "Configure"
     )
     .then((selection) => {
-      if (selection === "Get Token") {
-        openGitHubTokenPage()
-      } else if (selection === "Input Token") {
-        promptForToken()
+      if (selection === "Configure") {
+        configureApi()
       }
     })
 }
 
 /**
- * @note Open GitHub PAT creation page
+ * @note Guided setup for provider, base URL, token, and model
  */
-async function openGitHubTokenPage(): Promise<void> {
-  await vscode.env.openExternal(
-    vscode.Uri.parse(
-      "https://github.com/settings/personal-access-tokens/new?user_models=read"
-    )
+async function configureApi(): Promise<void> {
+  const providerItem = await vscode.window.showQuickPick(
+    PROVIDER_OPTIONS.map((option) => ({
+      label: option.label,
+      description:
+        option.value === getProvider() ? "(current)" : option.description,
+      value: option.value,
+    })),
+    {
+      placeHolder: "Select API compatibility mode",
+      title: "LazyCommit: Configure API",
+    }
   )
+
+  if (!providerItem) {
+    return
+  }
+
+  const provider = providerItem.value
+  await updateSetting("apiProvider", provider)
+
+  const baseUrl = await vscode.window.showInputBox({
+    prompt: "Enter API base URL",
+    placeHolder: DEFAULT_BASE_URLS[provider],
+    value: getSetting("baseUrl", "") || DEFAULT_BASE_URLS[provider],
+    ignoreFocusOut: true,
+    validateInput: (value) => {
+      if (!value.trim()) {
+        return "Base URL cannot be empty"
+      }
+      if (!/^https?:\/\//i.test(value.trim())) {
+        return "Base URL must start with http:// or https://"
+      }
+      return undefined
+    },
+  })
+
+  if (!baseUrl) {
+    return
+  }
+
+  await updateSetting("baseUrl", baseUrl.trim().replace(/\/+$/, ""))
+
+  const token = await vscode.window.showInputBox({
+    prompt: "Enter API token / key",
+    password: true,
+    placeHolder: provider === "anthropic" ? "sk-ant-..." : "sk-...",
+    ignoreFocusOut: true,
+    validateInput: (value) => {
+      if (!value.trim()) {
+        return "API token cannot be empty"
+      }
+      return undefined
+    },
+  })
+
+  if (!token) {
+    return
+  }
+
+  await tokenManager.saveToken(token.trim())
+
+  const model = await vscode.window.showInputBox({
+    prompt: "Enter model ID",
+    placeHolder: DEFAULT_MODELS[provider],
+    value: getSetting("model", "") || DEFAULT_MODELS[provider],
+    ignoreFocusOut: true,
+    validateInput: (value) => {
+      if (!value.trim()) {
+        return "Model ID cannot be empty"
+      }
+      return undefined
+    },
+  })
+
+  if (!model) {
+    return
+  }
+
+  await updateSetting("model", model.trim())
+  await refreshClient()
+
+  const shouldTest = await vscode.window.showInformationMessage(
+    "LazyCommit configured. Test the connection?",
+    "Test",
+    "Skip"
+  )
+
+  if (shouldTest === "Test" && aiClient) {
+    const ok = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: "Testing LazyCommit API connection...",
+        cancellable: false,
+      },
+      async () => aiClient!.validateCredentials()
+    )
+
+    if (ok) {
+      vscode.window.showInformationMessage("Connection successful!")
+    } else {
+      vscode.window.showErrorMessage(
+        "Connection failed. Check your base URL, token, model ID, and provider mode."
+      )
+    }
+    return
+  }
+
+  vscode.window.showInformationMessage("LazyCommit API configuration saved.")
 }
 
 /**
- * @note Prompt user to input GitHub token
+ * @note Prompt user to input API token
  */
 async function promptForToken(): Promise<void> {
+  const provider = getProvider()
   const token = await vscode.window.showInputBox({
-    prompt: "Enter your GitHub Personal Access Token (Fine-grained)",
+    prompt: "Enter API token / key",
     password: true,
-    placeHolder: "github_pat_xxxxxxxxxxxx",
+    placeHolder: provider === "anthropic" ? "sk-ant-..." : "sk-...",
     ignoreFocusOut: true,
   })
 
@@ -149,61 +334,112 @@ async function promptForToken(): Promise<void> {
     return
   }
 
-  // @note validate token
-  const tempClient = new CopilotClient(token, "gpt-4o-mini")
-  const isValid = await tempClient.validateToken()
-
-  if (!isValid) {
-    vscode.window.showErrorMessage("Invalid GitHub token. Please check and try again.")
-    return
-  }
-
-  await tokenManager.saveToken(token)
-  const config = vscode.workspace.getConfiguration("lazycommit")
-  const model = config.get<string>("model") || "gpt-4o-mini"
-  copilotClient = new CopilotClient(token, model)
-  vscode.window.showInformationMessage("GitHub token saved successfully!")
+  await tokenManager.saveToken(token.trim())
+  await refreshClient()
+  vscode.window.showInformationMessage("API token saved successfully!")
 }
 
 /**
- * @note Show model selection quick pick
+ * @note Select OpenAI or Anthropic compatible mode
  */
-async function selectModel(): Promise<void> {
-  const config = vscode.workspace.getConfiguration("lazycommit")
-  const currentModel = config.get<string>("model") || "gpt-4o-mini"
-
-  const items = AVAILABLE_MODELS.map((model) => ({
-    label: model.label,
-    description: model.value === currentModel ? "(current)" : model.description,
-    value: model.value,
-  }))
-
-  const selected = await vscode.window.showQuickPick(items, {
-    placeHolder: "Select AI model for commit generation",
-    title: "LazyCommit: Select AI Model",
-  })
+async function selectProvider(): Promise<void> {
+  const current = getProvider()
+  const selected = await vscode.window.showQuickPick(
+    PROVIDER_OPTIONS.map((option) => ({
+      label: option.label,
+      description: option.value === current ? "(current)" : option.description,
+      value: option.value,
+    })),
+    {
+      placeHolder: "Select API compatibility mode",
+      title: "LazyCommit: Select API Provider",
+    }
+  )
 
   if (!selected) {
     return
   }
 
-  await config.update("model", selected.value, vscode.ConfigurationTarget.Global)
+  await updateSetting("apiProvider", selected.value)
 
-  // @note update copilot client with new model
-  const token = await tokenManager.getToken()
-  if (token) {
-    copilotClient = new CopilotClient(token, selected.value)
+  const currentBaseUrl = getSetting("baseUrl", "")
+  const previousDefaults = Object.values(DEFAULT_BASE_URLS)
+  if (!currentBaseUrl || previousDefaults.includes(currentBaseUrl)) {
+    await updateSetting("baseUrl", DEFAULT_BASE_URLS[selected.value])
   }
 
-  vscode.window.showInformationMessage(`Model changed to ${selected.label}`)
+  const currentModel = getSetting("model", "")
+  const previousModels = Object.values(DEFAULT_MODELS)
+  if (!currentModel || previousModels.includes(currentModel)) {
+    await updateSetting("model", DEFAULT_MODELS[selected.value])
+  }
+
+  await refreshClient()
+  vscode.window.showInformationMessage(`API provider set to ${selected.label}`)
+}
+
+/**
+ * @note Set custom API base URL
+ */
+async function setBaseUrl(): Promise<void> {
+  const provider = getProvider()
+  const baseUrl = await vscode.window.showInputBox({
+    prompt: "Enter API base URL (without trailing path like /chat/completions)",
+    placeHolder: DEFAULT_BASE_URLS[provider],
+    value: getSetting("baseUrl", DEFAULT_BASE_URLS[provider]),
+    ignoreFocusOut: true,
+    validateInput: (value) => {
+      if (!value.trim()) {
+        return "Base URL cannot be empty"
+      }
+      if (!/^https?:\/\//i.test(value.trim())) {
+        return "Base URL must start with http:// or https://"
+      }
+      return undefined
+    },
+  })
+
+  if (!baseUrl) {
+    return
+  }
+
+  await updateSetting("baseUrl", baseUrl.trim().replace(/\/+$/, ""))
+  await refreshClient()
+  vscode.window.showInformationMessage(`Base URL updated to ${baseUrl.trim()}`)
+}
+
+/**
+ * @note Set model ID via input
+ */
+async function setModel(): Promise<void> {
+  const provider = getProvider()
+  const model = await vscode.window.showInputBox({
+    prompt: "Enter model ID",
+    placeHolder: DEFAULT_MODELS[provider],
+    value: getSetting("model", DEFAULT_MODELS[provider]),
+    ignoreFocusOut: true,
+    validateInput: (value) => {
+      if (!value.trim()) {
+        return "Model ID cannot be empty"
+      }
+      return undefined
+    },
+  })
+
+  if (!model) {
+    return
+  }
+
+  await updateSetting("model", model.trim())
+  await refreshClient()
+  vscode.window.showInformationMessage(`Model set to ${model.trim()}`)
 }
 
 /**
  * @note Show commit style selection quick pick
  */
 async function selectCommitStyle(): Promise<void> {
-  const config = vscode.workspace.getConfiguration("lazycommit")
-  const currentStyle = config.get<string>("commitFormat") || "default"
+  const currentStyle = getSetting("commitFormat", "default")
 
   const items = COMMIT_STYLES.map((style) => ({
     label: style.label,
@@ -220,7 +456,7 @@ async function selectCommitStyle(): Promise<void> {
     return
   }
 
-  await config.update("commitFormat", selected.value, vscode.ConfigurationTarget.Global)
+  await updateSetting("commitFormat", selected.value)
   vscode.window.showInformationMessage(`Commit style changed to ${selected.label}`)
 }
 
@@ -228,23 +464,19 @@ async function selectCommitStyle(): Promise<void> {
  * @note Generate commit message from staged changes
  */
 async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<void> {
-  // @note check token
   const token = await tokenManager.getToken()
-  if (!token) {
-    showTokenNotification()
+  if (!isConfigured(token)) {
+    showSetupNotification()
     return
   }
 
-  if (!copilotClient) {
-    const config = vscode.workspace.getConfiguration("lazycommit")
-    const model = config.get<string>("model") || "gpt-4o-mini"
-    copilotClient = new CopilotClient(token, model)
+  if (!aiClient && token) {
+    aiClient = createClient(token)
   }
 
   const targetRepository = getTargetRepository(scmProvider)
   const targetRepoPath = targetRepository?.rootUri.fsPath
 
-  // @note get staged changes
   const gitService = new GitService()
   const stagedDiff = await gitService.getStagedDiff(targetRepoPath)
 
@@ -253,12 +485,9 @@ async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<
     return
   }
 
-  // @note get commit format
-  const config = vscode.workspace.getConfiguration("lazycommit")
-  const format = config.get<string>("commitFormat") || "default"
+  const format = getSetting("commitFormat", "default")
   const systemPrompt = SYSTEM_PROMPTS[format as keyof typeof SYSTEM_PROMPTS]
 
-  // @note generate message
   await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
@@ -267,12 +496,8 @@ async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<
     },
     async () => {
       try {
-        const message = await copilotClient!.generateCommitMessage(
-          systemPrompt,
-          stagedDiff
-        )
+        const message = await aiClient!.generateCommitMessage(systemPrompt, stagedDiff)
 
-        // @note set message to scm input box
         if (targetRepository) {
           targetRepository.inputBox.value = message
         } else {
@@ -294,9 +519,7 @@ async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<
 }
 
 /**
- * @note resolve current git repository from scm context
- * @param scmProvider - scm provider from command context
- * @returns matching git repository or null
+ * @note Resolve current git repository from scm context
  */
 function getTargetRepository(scmProvider?: ScmProviderContext): GitRepository | null {
   const gitExtension = vscode.extensions.getExtension("vscode.git")
