@@ -532,7 +532,18 @@ async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<
   logger.debug(`Target repository: ${targetRepoPath || "(none)"}`)
 
   const gitService = new GitService()
-  const stagedDiff = await gitService.getStagedDiff(targetRepoPath)
+  let stagedDiff: string | null
+  try {
+    stagedDiff = await gitService.getStagedDiff(targetRepoPath)
+  } catch (error) {
+    logger.error("Failed to read staged changes", error)
+    logger.show(false)
+    const errorMsg = error instanceof Error ? error.message : "Unknown error"
+    vscode.window.showErrorMessage(
+      `Failed to read staged changes: ${errorMsg}. See Output > LazyCommit.`
+    )
+    return
+  }
 
   if (!stagedDiff) {
     logger.warn("Generate aborted: no staged changes found")
