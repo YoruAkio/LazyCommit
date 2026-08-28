@@ -514,7 +514,6 @@ async function selectCommitStyle(): Promise<void> {
  */
 async function generateCommitMessage(scmProvider?: ScmProviderContext): Promise<void> {
   logger.info("Generate commit message requested")
-  logger.show()
 
   const token = await tokenManager.getToken()
   if (!isConfigured(token)) {
