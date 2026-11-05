@@ -9,6 +9,7 @@ interface ChatMessage {
 
 interface OpenAIChatCompletion {
   choices: Array<{
+    finish_reason?: string
     message?: {
       content?: string | null
     }
@@ -104,7 +105,7 @@ export class AiClient {
         model: this.model,
         messages,
         temperature: 0.3,
-        max_tokens: 256,
+        max_tokens: 4096,
         top_p: 0.95,
         stream: false,
       }),
@@ -119,9 +120,14 @@ export class AiClient {
     }
 
     const data = (await response.json()) as OpenAIChatCompletion
-    const message = data.choices[0]?.message?.content
+    const choice = data.choices[0]
+    const message = choice?.message?.content
 
     if (!message) {
+      if (choice?.finish_reason === "length") {
+        logger.error("OpenAI-compatible API hit token limit before producing content (reasoning exhausted tokens)")
+        throw new Error("Token limit reached before commit message was generated")
+      }
       logger.error("OpenAI-compatible API returned an empty response")
       throw new Error("No response received from the API")
     }
@@ -147,7 +153,7 @@ export class AiClient {
       },
       body: JSON.stringify({
         model: this.model,
-        max_tokens: 256,
+        max_tokens: 4096,
         temperature: 0.3,
         system: systemPrompt,
         messages: [{ role: "user", content: changes }],
