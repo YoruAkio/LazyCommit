@@ -1,0 +1,10 @@
+{
+  "name": "LazyCommit",
+  "install": "bash .cursor/install.sh",
+  "terminals": [
+    {
+      "name": "tsc watch",
+      "command": "bun run watch"
+    }
+  ]
+}

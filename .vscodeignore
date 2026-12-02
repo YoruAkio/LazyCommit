@@ -1,4 +1,5 @@
 .vscode-test/
+.cursor/
 src/
 *.vsix
 .DS_Store
