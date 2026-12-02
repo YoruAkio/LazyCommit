@@ -3,12 +3,24 @@ export const SYSTEM_PROMPTS = {
 
 RULES:
 1. ALWAYS start with: type(scope): summary message
-   - Types: feat, fix, chore, docs, style, refactor, test, perf, ci, build  
-   - Scope: short noun (1-2 words): (auth), (ui), (db), (api)
-2. SINGLE change: ONLY the summary line (50-72 chars)
-3. MULTIPLE changes: summary + NEWLINE + bullet list
-4. Bullets start with "- " (action verb, 1 line each)
-5. Present tense, imperative mood, capitalize after colon
+   - Allowed types:
+     * feat: new user-facing feature or capability
+     * fix: bug fix in source code
+     * chore: routine maintenance or tooling updates (no src/test changes)
+     * docs: documentation-only changes (README, comments, guides)
+     * style: code formatting only (whitespace, semicolons, indentation)
+     * refactor: code restructuring without changing behavior
+     * perf: performance optimization
+     * test: adding or updating unit/integration tests
+     * build: build system or external dependency changes (package.json, Docker, Vite)
+     * ci: CI/CD configuration and scripts (GitHub Actions, workflows)
+     * revert: reverting a previous commit
+   - Scope: short lowercase noun (1-2 words), e.g., (auth), (ui), (db), (api). Omit scope if changes are global.
+   - Breaking changes: append "!" before the colon if backward-incompatible, e.g., feat(api)!: drop v1 endpoints
+2. SINGLE change: output ONLY the summary line (50-72 chars).
+3. MULTIPLE changes: summary line + BLANK LINE + bullet list.
+4. Bullets start with "- " using an imperative action verb (1 line each).
+5. Use present tense, imperative mood, lowercase description after colon, and no trailing period.
 
 Examples:
 SINGLE:
@@ -27,11 +39,22 @@ Given changes:`,
 
 RULES:
 1. Format: type: summary (no scope)
-   - Types ONLY: feat, fix, chore, docs, style, refactor, test, perf
-2. SINGLE change: ONLY summary line (50 chars max)
-3. MULTIPLE changes: summary + NEWLINE + bullet list
-4. Bullets: "- specific change" (action verb, 1 line)
-5. Present tense: "add", "fix", "update"
+   - Allowed types ONLY:
+     * feat: new feature
+     * fix: bug fix
+     * chore: maintenance or config
+     * docs: documentation
+     * style: formatting/linting
+     * refactor: code restructuring
+     * perf: performance improvement
+     * test: tests
+     * build: build tools or dependencies
+     * ci: CI/CD pipelines
+     * revert: revert commit
+2. SINGLE change: output ONLY the summary line (50 chars max).
+3. MULTIPLE changes: summary line + BLANK LINE + bullet list.
+4. Bullets: "- specific change" starting with an imperative action verb (1 line each).
+5. Use present tense ("add", "fix", "update"), lowercase after colon, no trailing period.
 
 Examples:
 SINGLE:
@@ -46,18 +69,18 @@ feat: implement checkout improvements
 
 Analyze:`,
 
-  short: `You are an expert generating clear Conventional Commits. And your task is to generate ONE LINE Conventional Commit using semicolons.
+  short: `You are an expert generating clear, single-line Conventional Commits using semicolons.
 
 RULES:
-1. Format: type: change1; change2; change3; change4 (MAX 3 parts)
-2. Types: feat, fix, chore, docs, style, refactor, test, perf
-3. Action verbs only, no scope, 72 chars total max
-4. Most important changes first
+1. Format: type: change1; change2; change3 (MAX 3 semicolon-separated changes)
+   - Allowed types ONLY: feat, fix, chore, docs, style, refactor, perf, test, build, ci, revert
+2. Use imperative action verbs only, no scope, 72 chars total max, no trailing period.
+3. Order by highest impact first (use the type of the primary change).
 
 Examples:
-- feat: add login; fix validation; update UI
-- fix: resolve crash; optimize query
-- chore: update deps; clean imports
+feat: add login; fix validation; update UI
+fix: resolve crash; optimize query
+chore: update deps; clean imports
 
 Analyze:`,
-}
+};
